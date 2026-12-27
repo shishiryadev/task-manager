@@ -1,117 +1,97 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import '@fontsource-variable/bricolage-grotesque';
-import { About, Note, Skip, useView } from './shared';
-import RubberSegment from './bits/RubberSegment';
-import SquishSwitch from './bits/SquishSwitch';
-import ElasticSlider from './bits/ElasticSlider';
+import '@fontsource-variable/figtree';
+import { App, Shell, Tools } from './shell';
+import { Samples, Empty, download, csvCell } from './extras';
 import LatticeLoader from './bits/LatticeLoader';
-import SplitFlapText from './bits/SplitFlapText';
-import DecryptedText from './bits/DecryptedText';
+import RubberSegment from './bits/RubberSegment';
 import ClickSpark from './bits/ClickSpark';
-import StarBorder from './bits/StarBorder';
-import Magnet from './bits/Magnet';
 import Counter from './bits/Counter';
-import './planline.css';
+import { SAMPLES } from './samples';
+import './app.css';
 
-const START = ['Customers keep calling support to ask where their order is. They want to track it themselves.',
-  'Finance needs invoices downloadable as PDF for the last two years.',
-  'People want to sign in with a one-time code on their phone.',
-  'The dashboard should feel faster.'];
-const VAGUE = /\b(fast|faster|easy|easier|better|nice|simple|soon|improve|intuitive|seamless|etc)\b/i;
+type Story = { id: string; src: string; title: string; points: number; vague?: string; question?: string; state: 'review' | 'planned' | 'done'; priority: string; criteria: string };
+type Project = { id: string; name: string; text: string; speed: string; stories: Story[] };
+type Data = { projects: Project[]; cur: string; exported: boolean };
+const COLS = [['review', 'To review'], ['planned', 'In the plan'], ['done', 'Done']] as const;
+const addWeeks = (w: number) => { const d = new Date(); d.setDate(d.getDate() + w * 7); return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }); };
 
-type Story = { id: number; src: string; title: string; points: number; vague?: string; question?: string; criteria: string[]; state: 'draft' | 'in' | 'out' };
-// Monte Carlo forecast: each run varies velocity and story size, then counts working days to finish.
-function simulate(points: number, people: number, blocked: boolean) {
-  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  return Array.from({ length: 2000 }, () => {
-    let left = points * (0.85 + rnd() * 0.5), day = blocked ? Math.round(2 + rnd() * 5) : 0;
-    while (left > 0 && day < 120) { left -= people * (0.5 + rnd() * 1.1); day++; }
-    return day;
-  }).sort((a, b) => a - b);
-}
-const dateAfter = (n: number) => { const d = new Date(2027, 0, 4); while (n > 1) { d.setDate(d.getDate() + 1); if (d.getDay() % 6) n--; } return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); };
-
-// the drafted title resolves out of scrambled letters, then becomes editable
-function Title({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const [ready, setReady] = useState(false);
-  useEffect(() => { const t = setTimeout(() => setReady(true), 1300); return () => clearTimeout(t); }, []);
-  return ready ? <input value={value} aria-label="Story title" onChange={e => onChange(e.target.value)} />
-    : <div className="decode"><DecryptedText text={value} animateOn="view" sequential speed={18} characters="abcdefghijklmnopqrstuvwxyz" encryptedClassName="enc" /></div>;
+const shell: Shell<Data> = {
+  id: 'planline', name: 'Planline', color: '#06705c', soft: '#e9f5f1', aurora: '#8fe3cd',
+  promise: 'Turn what the client said into a plan you can defend.', steps: ['Paste requirements', 'Review each story', 'Get a finish date'],
+  tabs: ['Intake', 'Board'],
+  tour: [{ tab: 'Intake', title: 'Paste your requirements', text: 'Name a project, then add meeting notes with one point on each line, or try a sample.' },
+    { tab: 'Board', title: 'Review, then plan', text: 'Accept or reject each story. Accepted stories set the finish date.' },
+    { tab: '', title: 'Need this again?', text: 'Press the question mark at any time to replay the tour.' }],
+  initial: { projects: [], cur: '', exported: false },
+  checklist: d => [['Start a project', d.projects.length > 0], ['Draft stories', d.projects.some(p => p.stories.length)], ['Accept a story', d.projects.some(p => p.stories.some(s => s.state !== 'review'))], ['Export for Jira', d.exported]],
+};
+export default function Root(p: { url: string; dbKey: string }) {
+  return <App s={shell} {...p}>{t => <Screens {...t} />}</App>;
 }
 
-const VIEWS = ['Intake', 'Release plan', 'What changes'];
-
-export default function App() {
-  const [note, setNote] = useState('');
-  const [view, setView] = useView(VIEWS);
-  const [lines, setLines] = useState(START);
-  const [stories, setStories] = useState<(Story | undefined)[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [people, setPeople] = useState(3);
-  const [blocked, setBlocked] = useState(false);
-  const [cut, setCut] = useState<number[]>([]);
-  const base = [{ id: 101, title: 'Payment retry after failure', points: 13 }, { id: 102, title: 'Address book redesign', points: 8 }, { id: 103, title: 'Export orders as CSV', points: 5 }];
-  const scope = [...base, ...(stories.filter(s => s?.state === 'in') as Story[])];
-  const total = scope.filter(s => !cut.includes(s.id)).reduce((a, s) => a + s.points, 0);
-  const runs = useMemo(() => simulate(total, people, blocked), [total, people, blocked]);
-  const p50 = runs[1000], p85 = runs[1700];
-  const DAYS = 30, at = (d: number) => `${Math.min(100, (d - .5) / DAYS * 100)}%`;
-  const patch = (i: number, p: Partial<Story>) => setStories(a => a.map((x, j) => j === i && x ? { ...x, ...p } : x));
-  const edit = (i: number, v: string) => { setLines(a => a.map((x, j) => j === i ? v : x)); setStories(a => a.map((x, j) => j === i ? undefined : x)); };
-  // only points without a story are sent, so reviewed stories stay as they are
+function Screens({ tab, go, data, update, log, api }: Tools<Data>) {
+  const [name, setName] = useState(''); const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false); const [note, setNote] = useState('');
+  const project = data.projects.find(p => p.id === data.cur) ?? data.projects[0];
+  const change = (id: string, f: (p: Project) => Project) => update(d => ({ ...d, projects: d.projects.map(p => p.id === id ? f(p) : p) }));
+  const create = (n: string, text = '') => {
+    if (data.projects.length >= 10) return setNote('You can keep up to 10 projects. Delete one first.');
+    const id = crypto.randomUUID();
+    update(d => ({ ...d, projects: [...d.projects, { id, name: n, text, speed: '20', stories: [] }], cur: id }));
+    setName(''); setAdding(false); setNote(''); go('Intake'); log('Started a project');
+  };
+  const use = (i: number) => { create(SAMPLES[i].project, SAMPLES[i].text); log('Used a sample'); };
+  const start = <>
+    <h1 className="page">Start a project</h1><p className="sub">Each project keeps its own requirements, stories and dates.</p>
+    <form className="row newp" onSubmit={e => { e.preventDefault(); if (name.trim()) create(name.trim()); }}><input value={name} maxLength={60} onChange={e => setName(e.target.value)} placeholder="Project name" aria-label="Project name" /><button className="primary">Create project</button>{adding && <button type="button" onClick={() => setAdding(false)}>Cancel</button>}</form>
+    {note && <p className="error" role="alert">{note}</p>}<Samples items={SAMPLES} pick={use} /></>;
+  if (!project || adding) return start;
+  const { stories, text, speed } = project;
+  const planned = stories.filter(s => s.state === 'planned').reduce((a, s) => a + s.points, 0);
+  const done = stories.filter(s => s.state === 'done').reduce((a, s) => a + s.points, 0);
+  const set = (id: string, p: Partial<Story>) => change(project.id, x => ({ ...x, stories: x.stories.map(s => s.id === id ? { ...s, ...p } : s) }));
   const draft = async () => {
-    const todo = lines.map((l, i) => ({ l: l.trim(), i })).filter(x => x.l && !stories[x.i]).slice(0, 12);
-    if (!todo.length) return setNote('Every point already has a story. Edit a point to redraft it.');
+    const lines = text.split(/\n+/).map(x => x.trim()).filter(Boolean);
+    if (stories.length + lines.length > 100) return setNote('A project holds up to 100 stories.');
+    const todo = lines.slice(0, 20);
     setBusy(true); setNote('');
     try {
-      const res = await fetch('/api/draft', { method: 'POST', body: JSON.stringify({ points: todo.map(x => x.l) }) });
-      if (!res.ok) throw new Error();
-      const { stories: got, mode, model } = await res.json();
-      todo.forEach(({ l, i }, k) => setTimeout(() => {
-        setStories(a => { const n = [...a]; n[i] = { ...got[k], id: i, src: l, state: 'draft' }; return n; });
-        if (k === todo.length - 1) setBusy(false);
-      }, k * 350));
-      setNote(mode === 'ai' ? `Drafted by ${model}. Review each story before accepting.` : 'AI is unavailable right now, so these are basic drafts from a wording check.');
-    } catch { setBusy(false); setNote('Drafting failed. Try again in a moment.'); }
+      const r = await api<{ stories: Omit<Story, 'id' | 'src' | 'state'>[]; mode: string; model?: string }>('/api/draft', { points: todo });
+      change(project.id, x => ({ ...x, text: lines.slice(20).join('\n'), stories: [...x.stories, ...r.stories.map((s, i) => ({ ...s, id: crypto.randomUUID(), src: todo[i], state: 'review' as const }))] }));
+      setNote((r.mode === 'ai' ? `Drafted by ${r.model}. Review each story before accepting.` : 'AI is unavailable right now, so these are basic drafts.') + (lines.length > 20 ? ' The first 20 points were drafted; draft again for the rest.' : ''));
+      log('Drafted stories'); go('Board');
+    } catch (e) { setNote((e as Error).message); }
+    setBusy(false);
   };
-  return <>
-    <Skip /><header>
-      <div className="top"><strong translate="no">planline</strong>
-        <RubberSegment items={VIEWS} value={view} onChange={(v: any) => setView(String(v))} size="sm" equalSlots={false} trackColor="#ffffff" thumbColor="#06705c" textColor="#12352d" activeTextColor="#ffffff" aria-label="Sections" /></div>
-      <div className="forecast" aria-live="polite"><h1 aria-label={`Ships ${dateAfter(p50)}`}><span aria-hidden="true">Ships</span>
-        <span aria-hidden="true" className="board"><SplitFlapText text={dateAfter(p50).toUpperCase()} padTo={6} loop={false} fontSize="clamp(38px, 8.4vw, 92px)" gap={5} tileColor="#ffffff" textColor="#12352d" tileRadius={8} flipDuration={0.07} stagger={0.07} flipsPerChar={6} /></span></h1>
-        <p>85% sure by {dateAfter(p85)}. <Counter value={total} fontSize={20} textColor="#06705c" fontWeight={700} /> points, {people} developer{people > 1 ? 's' : ''}{blocked ? ', vendor delayed' : ''}.</p></div>
-      <div className="line" role="img" aria-label={`Release calendar from 4 January. Likely ${dateAfter(p50)}, safe ${dateAfter(p85)}.`}>
-        {Array.from({ length: DAYS }, (_, i) => <i key={i} className={i + 1 <= p50 ? 'sure' : i + 1 <= p85 ? 'maybe' : ''}>{i % 5 === 0 && <span>{dateAfter(i + 1)}</span>}</i>)}
-        <b style={{ left: at(p50) }} />
-      </div>
-    </header>
-    <main id="main" tabIndex={-1}>
-      <section hidden={view !== 'Intake'}>
-        <div className="pair headings"><h2>What the client said</h2><h2>What the team builds</h2></div>
-        {lines.map((l, i) => { const s = stories[i]; return <div className={'pair row ' + (s?.state ?? '')} key={i}>
-          <textarea maxLength={300} value={l} rows={3} onChange={e => edit(i, e.target.value)} aria-label={`Client point ${i + 1}`} name={`point-${i}`} autoComplete="off" placeholder="e.g. we need to export orders…" />
-          {!s ? <div className="empty">{busy ? <LatticeLoader status="working" label="Drafting…" color="#06705c" /> : 'Not drafted yet'}</div> : <div className="story">
-            <Title value={s.title} onChange={v => patch(i, { title: v })} />
-            {s.criteria?.length > 0 && <ul className="criteria">{s.criteria.map(c => <li key={c}>{c}</li>)}</ul>}
-            {s.vague ? <p className="ask">“{s.vague}” has no target. {s.question ?? 'Ask the client which number would count as done.'}</p>
-              : <ClickSpark sparkColor={['#06705c', '#f0a500']} sparkCount={16} sparkRadius={56} ring disabled={s.state !== 'draft'}><div className="acts"><span>{s.points} points suggested</span>{s.state === 'draft' ? <><button className="yes" onClick={() => patch(i, { state: 'in' })}>Accept</button><button onClick={() => patch(i, { state: 'out' })}>Reject</button></>
-                : <button onClick={() => patch(i, { state: 'draft' })}>{s.state === 'in' ? 'In the release. Undo' : 'Rejected. Undo'}</button>}</div></ClickSpark>}
-          </div>}
-        </div>; })}
-        <div className="bar"><Magnet padding={50} magnetStrength={6}><StarBorder as="button" type="button" theme="light" backgroundColor="#06705c" textColor="#ffffff" borderColor="#06705c" color="#f0a500" radius={12} thickness={2} disabled={busy} onClick={draft}>Draft stories</StarBorder></Magnet><button onClick={() => setLines(a => [...a, ''])}>Add a point</button><p aria-live="polite">{note || 'Accepted stories move the date above.'}</p></div>
-      </section>
-      <section hidden={view !== 'Release plan'} className="plan">
-        <div><h2>In this release</h2>{scope.map(s => <label key={s.id}><input type="checkbox" checked={!cut.includes(s.id)} onChange={() => setCut(c => c.includes(s.id) ? c.filter(x => x !== s.id) : [...c, s.id])} /><span>{s.title}</span><b>{s.points}</b></label>)}</div>
-        <div><h2>Developers: {people}</h2><div className="slider"><ElasticSlider thumb leftIcon={null} rightIcon={null} className="wide" startingValue={1} maxValue={8} value={people} isStepped stepSize={1} valuePosition="none" onChange={(v: number) => setPeople(Math.round(v))} trackColor="#d5e8e2" rangeColor="#06705c" /></div>
-          <SquishSwitch checked={blocked} onChange={setBlocked} label="Payment vendor is delayed" trackColor="#d9e0de" trackOnColor="#f0a500" thumbColor="#fff" thumbOnColor="#fff" width={54} height={28} radius={14} />
-          <p className="fine">Dates come from 2,000 simulated runs with varying team speed and story size.</p></div>
-      </section>
-      <section hidden={view !== 'What changes'}><About users="Users: business analysts and product managers who turn client conversations into delivery plans."
-      rows={[['Product', 'To-do list with title and description', 'Requirement intake, review and release forecasting'], ['Stand-out', 'None', 'Ship date simulator for scope and capacity trade-offs'], ['Control', 'No review step', 'Nothing enters the plan until a person accepts it'], ['Code', 'Debug mode on, request protection off', 'Server-side key, validated input, rate limits'], ['Traceability', 'None', 'Each story keeps its source point']]}
-      flow={[['Web app', 'Next.js on Vercel'], ['Drafting', 'Model returns structured stories'], ['Model', 'OpenRouter'], ['Forecast', 'Simulation in the browser, no AI guesswork'], ['Next', 'Sign-in and saved plans']]} /></section>
-      <Note>Demo with a sample backlog. Client points go to a third-party AI model, so do not paste anything confidential. The plan resets when you reload.</Note>
-    </main>
+  const csv = () => {
+    download('stories.csv', [['Summary', 'Story points', 'Priority', 'Status', 'Acceptance criteria', 'Source'], ...stories.map(s => [s.title, s.points, s.priority, s.state, s.criteria, s.src])].map(r => r.map(csvCell).join(',')).join('\n'));
+    update(d => ({ ...d, exported: true })); log('Exported stories');
+  };
+  const picker = <div className="row projects"><select aria-label="Project" value={project.id} onChange={e => { update(d => ({ ...d, cur: e.target.value })); setNote(''); }}>{data.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+    <button onClick={() => setAdding(true)}>New project</button><button onClick={() => { if (confirm(`Delete ${project.name} and its stories?`)) update(d => ({ ...d, projects: d.projects.filter(p => p.id !== project.id) })); }}>Delete project</button></div>;
+
+  return <>{picker}
+    {tab === 'Intake' && <><h1 className="page">{project.name}</h1><p className="sub">Paste meeting notes or requirements, one point on each line.</p>
+      <div className="stack intake"><textarea rows={9} value={text} maxLength={5000} onChange={e => change(project.id, x => ({ ...x, text: e.target.value }))} aria-label="Requirements" placeholder="What did the client ask for?" />
+        <div className="row"><button className="primary" disabled={busy || !text.trim()} onClick={draft}>Draft stories</button>{busy && <LatticeLoader status="working" label="Drafting" color="#06705c" />}</div></div></>}
+    {note && <p className="sub" role="status">{note}</p>}
+    {tab === 'Board' && (!stories.length ? <><h1 className="page">{project.name}</h1><Empty title="No stories yet" text="Draft some from your requirements and they will appear here for review."><button className="primary" onClick={() => go('Intake')}>Add requirements</button></Empty></> : <>
+        <div className="head"><div><h1 className="page">{planned ? `Finishes around ${addWeeks(Math.ceil(planned / +speed))}` : 'Accept a story to get a date'}</h1>
+          <p className="sub"><Counter value={planned} fontSize={18} fontWeight={700} textColor="#06705c" /> points left, <Counter value={done} fontSize={18} fontWeight={700} textColor="#06705c" /> done</p></div>
+          <div className="speed"><span>Points your team finishes each week</span><RubberSegment items={['10', '20', '30', '40']} value={speed} onChange={(v: any) => change(project.id, x => ({ ...x, speed: String(v) }))} size="md" trackColor="#e9f5f1" thumbColor="#06705c" textColor="#12352d" activeTextColor="#fff" aria-label="Points per week" /></div></div>
+        <div className="row tools"><button onClick={csv}>Export CSV for Jira</button></div>
+        <div className="meter" role="img" aria-label={`${done} of ${done + planned} points done`}><i style={{ width: `${done + planned ? done / (done + planned) * 100 : 0}%` }} /></div>
+        <div className="board">{COLS.map(([k, label]) => <section key={k}><h2>{label}</h2>{stories.filter(s => s.state === k).map(s => <div className="card" key={s.id}>
+          <textarea className="title" rows={2} value={s.title} aria-label="Story title" onChange={e => set(s.id, { title: e.target.value })} />
+          <p className="src">From: {s.src}</p>
+          {s.vague && <p className="warn">“{s.vague}” has no target. {s.question || 'Ask what number would count as done.'}</p>}
+          <details><summary>Acceptance criteria</summary><textarea rows={4} aria-label="Acceptance criteria" value={s.criteria} onChange={e => set(s.id, { criteria: e.target.value })} /></details>
+          <label className="pts">Priority <select value={s.priority} onChange={e => set(s.id, { priority: e.target.value })}>{['Must', 'Should', 'Could'].map(n => <option key={n}>{n}</option>)}</select></label>
+          <div className="row"><label className="pts">Points <select value={s.points} onChange={e => set(s.id, { points: +e.target.value })}>{[1, 2, 3, 5, 8, 13].map(n => <option key={n}>{n}</option>)}</select></label>
+            {k === 'review' && <><ClickSpark sparkColor="#06705c" ring><button className="primary" onClick={() => set(s.id, { state: 'planned' })}>Accept</button></ClickSpark><button onClick={() => change(project.id, x => ({ ...x, stories: x.stories.filter(y => y.id !== s.id) }))}>Reject</button></>}
+            {k === 'planned' && <><button onClick={() => set(s.id, { state: 'done' })}>Mark done</button><button onClick={() => set(s.id, { state: 'review' })}>Back</button></>}
+            {k === 'done' && <button onClick={() => set(s.id, { state: 'planned' })}>Reopen</button>}</div></div>)}</section>)}</div></>)}
   </>;
 }

@@ -1,5 +1,6 @@
-import '../components/base.css';
-export const metadata = { title: 'Planline: from client notes to a ship date', description: 'Turn client points into reviewed stories and see how scope and capacity move the release date.' };
+import '../components/shared.css';
+export const metadata = { title: 'Planline: from client notes to a plan', description: 'Turn requirements into reviewed user stories with acceptance criteria and a finish date.' };
+export const viewport = { width: 'device-width', initialScale: 1 };
 export default function Layout({ children }: { children: React.ReactNode }) {
   return <html lang="en"><body>{children}</body></html>;
 }
