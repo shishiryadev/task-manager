@@ -1,0 +1,18 @@
+.planline{--c:#056b58;--soft:#e8f4f0;--h:'Bricolage Grotesque Variable',sans-serif;--f:'Figtree Variable',sans-serif;font-family:var(--f)}
+.planline .bar{border-bottom:3px solid var(--c)}.planline .bar>nav a[aria-current]{background:var(--c);color:#fff}
+.link{border:0;background:none;padding:0;color:var(--c);text-decoration:underline;text-align:left;font-weight:700}
+.projectpick{display:flex;gap:10px;align-items:flex-end;margin-bottom:18px}.projectpick select{min-width:230px}
+.newp{margin-bottom:20px}.newp input,.newp select{width:auto;min-width:0}.newp input[name=n]{width:min(320px,100%)}
+.health{font:600 22px/1.35 var(--h);margin:6px 0 12px}.health.over{color:var(--bad)}
+.progress{height:10px;background:var(--soft);border-radius:9px;overflow:hidden;margin-bottom:24px}.progress i{display:block;height:100%;background:var(--c);transition:width .4s}
+.panel ul{padding-left:18px}.check{flex-direction:row;align-items:center;gap:8px;font-weight:400}
+.mile input{width:auto;flex:1}
+.stmt{border-left:3px solid var(--c);padding:4px 0 4px 14px;display:flex;flex-direction:column;gap:5px;align-items:flex-start}.stmt .between{width:100%}.stmt select{width:auto;padding:4px 8px;font-weight:700}
+.filters{margin:12px 0}.filters input{width:min(320px,100%)}.filters select{width:auto}
+td select{min-width:125px}
+.why{font:600 18px/1.45 var(--h);background:var(--soft);border-radius:var(--rl);padding:16px 20px;margin-bottom:12px;max-width:860px}
+.rice input{width:92px}
+.board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 30px}.board section{background:var(--soft);border-radius:var(--r);padding:12px;min-height:150px}
+.card{background:#fff;border:1px solid #cfe2dc;border-radius:var(--r);padding:12px;margin-bottom:10px;display:flex;flex-direction:column;gap:7px;align-items:flex-start;cursor:grab}
+.trace{display:flex;flex-direction:column;gap:12px}.trace summary{cursor:pointer;font:700 17px var(--h)}.trace .chain{margin-top:16px}pre{font:inherit;white-space:pre-wrap}
+@media(max-width:900px){.board{grid-template-columns:minmax(0,1fr)}.projectpick select{min-width:0}}
